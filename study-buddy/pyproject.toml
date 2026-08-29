@@ -1,0 +1,11 @@
+[project]
+name = "study-buddy"
+version = "0.1.0"
+description = "A course study-buddy agent: quizzes you on the OpenAI Agents SDK, tracks weak topics, adapts difficulty."
+readme = "README.md"
+requires-python = ">=3.13"
+dependencies = [
+    "openai-agents>=0.22.0",
+    "python-dotenv>=1.2.3",
+    "rich>=15.0.0",
+]

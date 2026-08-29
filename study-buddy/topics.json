@@ -1,0 +1,128 @@
+[
+  {
+    "id": "setup",
+    "title": "Setup: uv project and .env",
+    "summary": "A uv-managed project pins Python and installs openai-agents plus python-dotenv. API keys live in a .env file loaded with python-dotenv, never hardcoded. The .env file is gitignored so secrets never reach the repo.",
+    "facts": [
+      "load_dotenv(find_dotenv()) reads .env into environment variables before any client is built.",
+      ".env must be in .gitignore; committing a key means rotating it."
+    ]
+  },
+  {
+    "id": "openai_provider",
+    "title": "OpenAI as the default provider",
+    "summary": "The Agents SDK is built by OpenAI, so with just OPENAI_API_KEY set you can run an Agent with no client wiring. Agent(name, instructions) defines who the agent is; Runner.run_sync sends the prompt and waits. result.final_output is the final text.",
+    "facts": [
+      "If no model= is passed, the Agent uses the SDK's built-in default OpenAI model.",
+      "Agent construction sends nothing; Runner is what actually calls the model."
+    ]
+  },
+  {
+    "id": "gemini_provider",
+    "title": "Swapping in Gemini",
+    "summary": "Gemini exposes an OpenAI-compatible Chat Completions API, so the same AsyncOpenAI client class works against it with a different base_url. OpenAIChatCompletionsModel adapts that client to the SDK's Model interface. Agent, Runner and final_output are unchanged because the provider is isolated behind the Model interface.",
+    "facts": [
+      "base_url for Gemini is https://generativelanguage.googleapis.com/v1beta/openai/ (a wrong path gives a 404).",
+      "The provider is a pluggable Model; the rest of the agent code never changes."
+    ]
+  },
+  {
+    "id": "runner_asyncio",
+    "title": "Runner and asyncio",
+    "summary": "Every LLM call is network I/O, so the SDK is async: await lets the event loop do other work while a request is in flight. Runner.run_sync is a convenience wrapper equal to asyncio.run(Runner.run(...)). Use Runner.run inside async def for real apps and for running agents concurrently.",
+    "facts": [
+      "asyncio.gather runs multiple Runner.run calls concurrently, bounded by max(times) not the sum.",
+      "run_sync is for scripts; run is for servers and concurrent agents; run_streamed streams events."
+    ]
+  },
+  {
+    "id": "model_config_levels",
+    "title": "Model configuration: Agent, Run, Global",
+    "summary": "You can choose the model at three scopes: on the Agent (per agent), on a RunConfig passed to one Runner.run call, or globally with set_default_openai_client. Agent-level lets each agent in a system use the model that fits its job. Precedence is most-specific-wins: Agent > Run > Global.",
+    "facts": [
+      "A RunConfig model override applies to exactly one Runner.run call and leaves the agent unconfigured.",
+      "An Agent-level model= beats a RunConfig model, which beats the global default."
+    ]
+  },
+  {
+    "id": "function_tool",
+    "title": "Basic tool use with @function_tool",
+    "summary": "@function_tool turns a Python function into something the model can call: the function name becomes the tool name, the docstring becomes the description, and the type hints generate the parameter JSON schema. The Runner loop sends the prompt plus tool schemas, runs any tool calls the model makes, feeds results back, and repeats until a text answer. The model decides which tools to call and can chain several in one turn.",
+    "facts": [
+      "The docstring is what tells the model WHEN to use a tool; vague docstrings cause missed or wrong calls.",
+      "Runner.run only returns after the whole call/tool/call loop is finished."
+    ]
+  },
+  {
+    "id": "model_settings",
+    "title": "ModelSettings: temperature, tool_choice, max_tokens",
+    "summary": "ModelSettings tunes how the chosen model behaves. temperature is the creativity dial (low = repeatable, high = varied); tool_choice is auto/required/none; max_tokens is a hard length ceiling. max_tokens truncates mid-sentence rather than asking the model to be brief.",
+    "facts": [
+      "tool_choice=\"required\" forces at least one tool call before the model may answer.",
+      "For short answers, ask for brevity in the instructions; use max_tokens only as a cost cap."
+    ]
+  },
+  {
+    "id": "local_context",
+    "title": "Local context the LLM never sees",
+    "summary": "You pass a plain object to Runner.run(context=...), and every tool receives it as a RunContextWrapper first parameter. The wrapper parameter is stripped from the tool's JSON schema, so the model cannot see or invent that data. Every tool in one run must share the same context type, hence Agent[MyContext].",
+    "facts": [
+      "params_json_schema for a context-only tool is empty; the model calls it with no arguments.",
+      "Anything the model should know goes in instructions or the input, never in context."
+    ]
+  },
+  {
+    "id": "dynamic_instructions",
+    "title": "Dynamic instructions",
+    "summary": "instructions can be a callable that runs at the start of every turn and returns that turn's system prompt string. It must take exactly two parameters, (context_wrapper, agent). It can be async or a callable class that keeps state between runs.",
+    "facts": [
+      "One or three parameters raises TypeError: 'instructions' callable must accept exactly 2 arguments.",
+      "RunContextWrapper carries .context, .usage, .turn_input but no message history."
+    ]
+  },
+  {
+    "id": "agent_cloning",
+    "title": "Cloning agents",
+    "summary": "agent.clone(**overrides) copies an agent, replacing only the fields you name and carrying everything else across by reference. It is dataclasses.replace underneath, so it is a shallow copy. A ModelSettings passed to clone replaces the whole object rather than merging.",
+    "facts": [
+      "An un-overridden list (tools, handoffs) is SHARED: appending to the base also grows the clone. Pass tools=[*base.tools] for independence.",
+      "Use dataclasses.replace(base.model_settings, ...) to change one setting and keep the rest."
+    ]
+  },
+  {
+    "id": "tracing",
+    "title": "Tracing",
+    "summary": "Tracing is on by default and records every step of a run: a trace is one workflow, a span is one step (an LLM call, a tool call, one agent's turn). With Gemini you still need an OpenAI key to upload traces via set_tracing_export_api_key. Wrapping several runs in with trace(\"name\") groups them into one trace.",
+    "facts": [
+      "Inference on Gemini never touches OpenAI; the OpenAI key is used only to export the trace.",
+      "set_tracing_disabled(True) kills tracing for the process; RunConfig(tracing_disabled=True) for one run."
+    ]
+  },
+  {
+    "id": "agents_as_tools",
+    "title": "Agents as tools",
+    "summary": "agent.as_tool(tool_name, tool_description) wraps a specialist agent so an orchestrator can call it like a function tool. The orchestrator stays in charge and writes the final answer in its own voice; the specialist just returns text. The generated tool takes a single string input that the orchestrator writes.",
+    "facts": [
+      "tool_description is what the orchestrator reads when choosing, same role as a docstring.",
+      "Each specialist keeps its own model and model_settings."
+    ]
+  },
+  {
+    "id": "handoffs",
+    "title": "Handoffs",
+    "summary": "handoffs=[agent, ...] lets an agent transfer the whole conversation to a specialist, which then answers the user directly. The SDK turns each target into a tool named transfer_to_<agent_name>. result.last_agent tells you who actually answered; result.new_items contains a HandoffCallItem then a HandoffOutputItem.",
+    "facts": [
+      "The handoff tool name is derived from the agent's name; renaming the agent renames the tool.",
+      "Continue with result.last_agent and result.to_input_list() so the specialist keeps context."
+    ]
+  },
+  {
+    "id": "advanced_tool_control",
+    "title": "Advanced tool control",
+    "summary": "tool_use_behavior with StopAtTools ends the loop when a named tool is called, making that tool's raw output the final answer. max_turns caps LLM calls and raises MaxTurnsExceeded instead of looping forever. is_enabled offers or hides a tool per run, which is how you build permission tiers; a tool that returns its error keeps the conversation alive.",
+    "facts": [
+      "A tool call plus the model reading its result is two turns; count LLM calls, not tool calls, when setting max_turns.",
+      "A tool disabled by is_enabled is never shown to the model, so it cannot be called or apologised for."
+    ]
+  }
+]
